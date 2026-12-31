@@ -633,10 +633,13 @@ function buildUI() {
         <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
     </div>
     <div class="inline-drawer-content">
-        <label class="checkbox_label nt-check" for="nt_enabled">
-            <input type="checkbox" id="nt_enabled">
-            <span>사용</span>
-        </label>
+        <div class="nt-enable-row">
+            <label class="nt-enable-label" for="nt_enabled">사용</label>
+            <label class="nt-switch" for="nt_enabled">
+                <input type="checkbox" id="nt_enabled" role="switch" aria-label="사용">
+                <span class="nt-slider"></span>
+            </label>
+        </div>
         <div class="nt-preset-row">
             <select id="nt_preset" class="text_pole nt-select" aria-label="저장한 프롬프트 선택"></select>
             <div id="nt_save" class="menu_button nt-icon-btn" title="프롬프트 저장" aria-label="프롬프트 저장"><i class="fa-solid fa-floppy-disk"></i></div>

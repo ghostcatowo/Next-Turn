@@ -28,29 +28,83 @@
     margin-top: 10px;
 }
 
-/* ---------------- 체크박스 ---------------- */
-.nt-settings .nt-check {
+/* ---------------- 사용 토글 스위치 (새고 .rf-switch 와 같은 알약 모양, 글자 왼쪽에 바로 붙임) ---------------- */
+.nt-settings .nt-enable-row {
     display: inline-flex;
-    flex-direction: row;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     margin: 0;
-    width: auto;
+}
+
+.nt-settings .nt-enable-label {
+    margin: 0;
     font-size: 15px;
+    font-weight: 500;
     cursor: pointer;
     user-select: none;
-    word-break: keep-all;
 }
 
-.nt-settings .nt-check input[type="checkbox"] {
-    width: 14px;
-    height: 14px;
+.nt-settings .nt-switch {
+    flex: 0 0 auto;
+    position: relative;
+    display: inline-block;
+    width: 38px;
+    height: 22px;
+    box-sizing: border-box;
     margin: 0;
-    accent-color: var(--nt-accent);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
 }
 
-.nt-settings .nt-check span {
-    white-space: normal;
+/* 원래 체크박스는 크기 0 · 투명으로 숨긴다. (픽셀/레트로 테마가 큰 네모를 그리지 못하게) */
+.nt-settings .nt-switch input[type="checkbox"] {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 0;
+    height: 0;
+    margin: 0;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.nt-settings .nt-slider {
+    position: absolute;
+    inset: 0;
+    border: 1px solid var(--nt-line);
+    border-radius: 999px;
+    background: var(--nt-fill);
+    pointer-events: none; /* 클릭·키보드는 아래 input 이 받는다 (한 번만 토글) */
+    transition: background 0.15s, border-color 0.15s;
+}
+
+.nt-settings .nt-slider::after {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    box-sizing: border-box;
+    border-radius: 50%;
+    background: var(--nt-text);
+    box-shadow: 0 0 0 1px var(--nt-line);
+    transition: transform 0.15s, background 0.15s;
+}
+
+.nt-settings .nt-switch input:checked + .nt-slider {
+    background: var(--nt-accent);
+    border-color: var(--nt-accent);
+}
+
+.nt-settings .nt-switch input:checked + .nt-slider::after {
+    transform: translateX(16px);
+    background: #fff;
+    box-shadow: none;
+}
+
+.nt-settings .nt-switch input:focus-visible + .nt-slider {
+    border-color: var(--nt-accent);
 }
 
 /* ---------------- 선택 목록 + 저장/삭제 아이콘 한 줄 ---------------- */

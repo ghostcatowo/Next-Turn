@@ -2,19 +2,37 @@ import { extension_settings, getContext } from '../../../extensions.js';
 import { saveSettingsDebounced, eventSource, event_types } from '../../../../script.js';
 
 const MODULE = 'next_turn';
+const DEFAULT_PRESET_ID = '__default__';
 const DEFAULT_PROMPT = `(OOC: There is no new IC input from the user this turn. Continue the narrative naturally from the character's last response. Do not repeat or summarize the previous user input or character response.)`;
 const POSITIONS = ['end', 'before_prefill', 'after_char'];
 const CLICK_TIMEOUT_MS = 10000;
-const DEFAULTS = { enabled: true, prompt: DEFAULT_PROMPT, position: 'before_prefill', presets: [], activePreset: '' };
+const ENTER_SEND_WINDOW_MS = 1500;
+const SEND_DEDUPE_MS = 400;
+const DEFAULTS = { enabled: true, prompt: '', position: 'before_prefill', presets: [], activePreset: '', customPrompt: '' };
 
 /* ---------- 설정 ---------- */
 function settings() {
     if (!extension_settings[MODULE]) extension_settings[MODULE] = {};
     const s = extension_settings[MODULE];
+    migrateLegacySettings(s);
     for (const [k, v] of Object.entries(DEFAULTS)) {
         if (!Object.prototype.hasOwnProperty.call(s, k)) s[k] = Array.isArray(v) ? [] : v;
     }
     return s;
+}
+
+/** 구버전 설정(프롬프트 한 칸만 있던 시절)을 새 구조(customPrompt + 기본 프리셋)로 옮긴다. */
+function migrateLegacySettings(s) {
+    if (typeof s.customPrompt === 'string') return;
+    const legacyPrompt = typeof s.prompt === 'string' ? s.prompt : '';
+    const legacyActive = typeof s.activePreset === 'string' ? s.activePreset : '';
+    s.customPrompt = '';
+    if (legacyActive !== '') return;
+    if (legacyPrompt === DEFAULT_PROMPT) {
+        s.activePreset = DEFAULT_PRESET_ID; // 예전 기본값을 쓰던 사람은 '기본'을 고른 상태로 이어 간다
+    } else if (legacyPrompt.trim() !== '') {
+        s.customPrompt = legacyPrompt; // 직접 써 둔 내용은 직접 입력 칸으로 옮긴다
+    }
 }
 
 /* ---------- 프롬프트 프리셋 (저장 / 선택 / 삭제) ---------- */
@@ -24,7 +42,16 @@ function cleanPresets() {
     const s = settings();
     if (!POSITIONS.includes(s.position)) s.position = 'before_prefill';
     s.presets = Array.isArray(s.presets) ? s.presets.filter(isValidPreset) : [];
-    if (typeof s.activePreset !== 'string' || !s.presets.some((p) => p.id === s.activePreset)) s.activePreset = '';
+    if (s.activePreset === DEFAULT_PRESET_ID) {
+        s.prompt = DEFAULT_PROMPT;
+    } else {
+        const active = typeof s.activePreset === 'string' ? s.presets.find((p) => p.id === s.activePreset) : null;
+        if (active) s.prompt = active.text;
+        else {
+            s.activePreset = '';
+            s.prompt = s.customPrompt;
+        }
+    }
 }
 
 function newId() {
@@ -42,22 +69,36 @@ function upsertPreset(name, text) {
         s.presets.push(p);
     }
     s.activePreset = p.id;
+    s.prompt = p.text;
     return p;
 }
 
 function removePreset(id) {
     const s = settings();
     s.presets = s.presets.filter((p) => p.id !== id);
-    if (s.activePreset === id) s.activePreset = '';
+    if (s.activePreset === id) {
+        s.activePreset = '';
+        s.prompt = s.customPrompt;
+    }
 }
 
-/** 프리셋을 선택하고 그 내용을 현재 프롬프트로 쓴다. 빈 값이면 선택만 해제한다. */
+/** 드롭다운 항목을 선택하고 그 내용을 현재 프롬프트로 쓴다. 직접 입력이면 직접 써 둔 내용(customPrompt)을 되살린다. */
 function applyPreset(id) {
     const s = settings();
+    if (id === DEFAULT_PRESET_ID) {
+        s.activePreset = DEFAULT_PRESET_ID;
+        s.prompt = DEFAULT_PROMPT;
+        return DEFAULT_PROMPT;
+    }
     const p = s.presets.find((x) => x.id === id) || null;
-    s.activePreset = p ? p.id : '';
-    if (p) s.prompt = p.text;
-    return p;
+    if (p) {
+        s.activePreset = p.id;
+        s.prompt = p.text;
+        return p.text;
+    }
+    s.activePreset = '';
+    s.prompt = s.customPrompt;
+    return s.customPrompt;
 }
 
 /* ---------- 실행 기록 (메모리 전용) ----------
@@ -198,7 +239,7 @@ function reportError(err, what = '알 수 없는 단계') {
 /* ---------- 요청 상태 (요청 단위 임시 데이터) ---------- */
 let pendingClick = null; // { time, timer }
 let request = null;      // { type, skip, injected, verified, text, before }
-const groupRound = { active: false, valid: false };
+const groupRound = { active: false, valid: false, early: false };
 
 function clearPending() {
     if (pendingClick) {
@@ -286,32 +327,60 @@ function choosePosition(mode, chat, anchorIdx) {
     return { at: end, how: '맨 끝' };
 }
 
-/* ---------- 전송 버튼 클릭 감지 (입력창이 비워지기 전에 캡처) ---------- */
+/* ---------- 전송 감지 (입력창이 비워지기 전에 캡처) ---------- */
+let enterSend = null;   // { time, empty } Enter 키로 보낸 전송 후보 (모바일 줄바꿈 Enter는 생성이 시작될 때만 인정한다)
+let lastClickAt = 0;
+
+/** 실제로 보내는 동작(전송 버튼 클릭)을 기록한다. 빈 입력이면 대기 타이머를 걸어 둔다. */
+function recordSend(head) {
+    const textarea = document.getElementById('send_textarea');
+    const text = String(textarea ? textarea.value : '').trim();
+    const empty = text === '';
+    clearPending();
+    const entry = newRequestEntry(`${head} (${empty ? '빈 입력' : '입력 있음'})`);
+    clickEntry = { entry, time: Date.now() };
+    if (empty) {
+        const timer = setTimeout(() => {
+            if (pendingClick && pendingClick.timer === timer) {
+                pendingClick = null;
+                logTo(entry, `! 대기 시간 초과: 클릭 후 ${CLICK_TIMEOUT_MS / 1000}초 안에 생성 요청이 오지 않음`);
+                if (clickEntry && clickEntry.entry === entry) clickEntry = null;
+                if (activeEntry === entry) activeEntry = null;
+            }
+        }, CLICK_TIMEOUT_MS);
+        pendingClick = { time: Date.now(), timer };
+    } else {
+        activeEntry = null; // 내용이 있는 전송은 주입 대상이 아님. 이어지는 생성 요청이 이 블록에 이어 적는다.
+    }
+}
+
 function onDocumentClick(e) {
     const btn = e.target instanceof Element ? e.target.closest('#send_but') : null;
     if (!btn) return;
     try {
-        const textarea = document.getElementById('send_textarea');
-        const text = String(textarea ? textarea.value : '').trim();
-        const empty = text === '';
-        clearPending();
-        const entry = newRequestEntry(empty ? '전송 버튼 클릭 (빈 입력)' : '전송 버튼 클릭 (입력 있음)');
-        clickEntry = { entry, time: Date.now() };
-        if (empty) {
-            const timer = setTimeout(() => {
-                if (pendingClick && pendingClick.timer === timer) {
-                    pendingClick = null;
-                    logTo(entry, `! 대기 시간 초과: 클릭 후 ${CLICK_TIMEOUT_MS / 1000}초 안에 생성 요청이 오지 않음`);
-                    if (clickEntry && clickEntry.entry === entry) clickEntry = null;
-                    if (activeEntry === entry) activeEntry = null;
-                }
-            }, CLICK_TIMEOUT_MS);
-            pendingClick = { time: Date.now(), timer };
-        } else {
-            activeEntry = null; // 내용이 있는 전송은 주입 대상이 아님. 이어지는 생성 요청이 이 블록에 이어 적는다.
-        }
+        const now = Date.now();
+        // 같은 전송이 Enter 키와 클릭으로 겹쳐 들어오면 한 번만 기록한다.
+        if (enterSend && now - enterSend.time < SEND_DEDUPE_MS) return;
+        lastClickAt = now;
+        recordSend('전송 버튼 클릭');
     } catch (err) {
         reportError(err, '전송 버튼 클릭 감지');
+    }
+}
+
+function onDocumentKeydown(e) {
+    try {
+        if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+        const target = e.target;
+        if (!target || target.id !== 'send_textarea') return;
+        const now = Date.now();
+        // 같은 전송이 클릭과 Enter로 겹쳐 들어오면 한 번만 기록한다.
+        if (now - lastClickAt < SEND_DEDUPE_MS) return;
+        const text = String(target.value || '').trim();
+        // 여기서는 후보만 적어 둔다. (입력창 Enter가 전송이 아니라 줄바꿈일 때 기록이 남지 않도록)
+        enterSend = { time: now, empty: text === '' };
+    } catch (err) {
+        reportError(err, 'Enter 키 전송 감지');
     }
 }
 
@@ -324,25 +393,48 @@ function onGenerationStarted(type, params, dryRun) {
         const chat = ctx.chat || [];
         const last = chat[chat.length - 1];
         const api = ctx.mainApi;
+        const now = Date.now();
 
-        const clickValid = !!(pendingClick && Date.now() - pendingClick.time <= CLICK_TIMEOUT_MS);
-        const valid = clickValid || (groupRound.active && groupRound.valid);
-        const isGroup = !!ctx.groupId || groupRound.active;
+        // 진행 중인 요청에 끼어든 생성(quiet 등)은 그 요청의 블록을 뺏지 않는다.
+        if (request && t !== 'normal') {
+            logNote(`생성 요청 (${t}) 끼어듦 · 주입 안 함 (다른 요청이 진행 중)`);
+            return;
+        }
 
-        // 요청 블록: 전송 버튼 클릭으로 시작된 일반 요청은 클릭 때 만든 블록에 이어 적고, 아니면 새 블록을 만든다.
-        if (t === 'normal' && clickEntry && Date.now() - clickEntry.time <= CLICK_TIMEOUT_MS) {
-            activeEntry = clickEntry.entry;
+        const clickValid = !!(pendingClick && now - pendingClick.time <= CLICK_TIMEOUT_MS);
+        const clickSend = t === 'normal' && clickEntry && now - clickEntry.time <= CLICK_TIMEOUT_MS ? clickEntry : null;
+        const enter = t === 'normal' && enterSend && now - enterSend.time <= ENTER_SEND_WINDOW_MS ? enterSend : null;
+        const isGroup = !!ctx.groupId || groupRound.active || groupRound.early;
+
+        // 요청 블록: 빈 입력 전송으로 시작된 일반 요청은 그 전송 때 만든 블록에 이어 적고, 아니면 새 블록을 만든다.
+        let emptySend = false;
+        if (clickSend) {
+            activeEntry = clickSend.entry;
             clickEntry = null;
+            emptySend = clickValid;
+        } else if (enter) {
+            newRequestEntry(`Enter 키 전송 (${enter.empty ? '빈 입력' : '입력 있음'})`);
+            emptySend = enter.empty;
         } else {
             newRequestEntry(`생성 요청 (${t})`);
         }
         const entry = activeEntry;
+        if (t === 'normal') enterSend = null;
 
-        // 클릭 기록은 일반 전송 요청만 소모한다. (그 사이 끼어드는 quiet 요청 등이 가로채지 못하게)
-        if (pendingClick && t === 'normal') {
-            if (groupRound.active) groupRound.valid = clickValid;
-            clearPending();
+        // 빈 입력 전송 판정. 클릭 기록은 일반 전송 요청만 소모한다.
+        let valid = false;
+        if (t === 'normal') {
+            const hadPending = !!pendingClick;
+            valid = emptySend || (hadPending && clickValid);
+            if (hadPending) clearPending();
+            if (isGroup && (hadPending || emptySend)) {
+                groupRound.valid = valid;
+                if (!groupRound.active) groupRound.early = true; // 라운드 시작 이벤트가 늦게 와도 판정을 유지한다
+            } else if (!hadPending && !emptySend) {
+                valid = isGroup && groupRound.valid && (groupRound.active || groupRound.early);
+            }
         } else if (pendingClick) {
+            valid = clickValid;
             log('클릭 기록은 그대로 둠 (다른 유형 요청)');
         }
 
@@ -351,7 +443,7 @@ function onGenerationStarted(type, params, dryRun) {
             is_system: !!(m && m.is_system),
             snip: snippetOf(m && m.mes),
         }));
-        request = { no: entry.no, entry, type: t, tail, skip: false, injected: false, verified: false, text: null, before: 0, at: 0 };
+        request = { no: entry.no, entry, type: t, tail, skip: false, injected: false, verified: false, text: null, before: 0 };
 
         log(`요청: ${t} · ${api ?? 'API 미확인'} · 메시지 ${chat.length}개${isGroup ? ' · 그룹' : ''} · 클릭 ${valid ? '유효' : '없음'}`);
         log(`마지막: ${describeMsg(last)}`);
@@ -412,9 +504,10 @@ function onPromptReady(data) {
         }
         const { at, how } = choosePosition(settings().position, data.chat, anchorIdx);
 
-        // 안전장치: 넣을 자리 바로 앞뒤에 이미 같은 문장의 유저 메시지가 있으면 건너뜀
+        // 안전장치: 넣을 자리 바로 앞뒤에 이미 같은 문장의 유저 메시지가 있으면 건너뜀 (멀티모달 배열 포함)
         const near = [data.chat[at - 1], data.chat[at]];
-        if (near.some((m) => m && m.role === 'user' && typeof m.content === 'string' && m.content.trim() === text)) {
+        const wantText = norm(text);
+        if (near.some((m) => m && m.role === 'user' && norm(contentTexts(m).join('\n')) === wantText)) {
             skip('안전장치로 건너뜀');
             return;
         }
@@ -423,7 +516,6 @@ function onPromptReady(data) {
         const before = countAll(data.chat, text);
         data.chat.splice(at, 0, { role: 'user', content: text });
         request.injected = true;
-        request.at = at;
         request.text = text;
         request.before = before;
         log(`→ 주입함: ${how} (${at + 1}/${data.chat.length}번째), 같은 문장 ${before}→${countAll(data.chat, text)}회`);
@@ -433,6 +525,17 @@ function onPromptReady(data) {
 }
 
 /* ---------- 실제 전송 직전: 최종 확인 ---------- */
+/** 최종 메시지 목록에서 캐릭터 마지막 메시지(주입 기준점)를 찾는다. 없으면 -1. */
+function findAnchorIndex(messages, tail) {
+    for (let k = tail.length - 1; k >= 0; k--) {
+        const c = tail[k];
+        if (!c || !c.snip || c.is_user || c.is_system) continue;
+        const i = findMessageIndex(messages, c.snip);
+        if (i >= 0) return i;
+    }
+    return -1;
+}
+
 function onSettingsReady(generateData) {
     try {
         if (!request || !request.injected || request.verified) return;
@@ -449,9 +552,11 @@ function onSettingsReady(generateData) {
             const lastRole = msgs.length ? msgs[msgs.length - 1].role : '없음';
             log(`확인: 최종 전송본에 포함 (문장 ${total}회, 마지막 등장 ${idx + 1}/${msgs.length}번째, 맨 끝 역할 ${lastRole})`);
         } else {
-            const at = Math.min(request.at, msgs.length);
+            // data.chat 기준 인덱스는 변환 후 목록과 길이가 달라질 수 있어, 최종 목록 안에서 기준점을 다시 찾아 자리를 정한다.
+            const anchorIdx = findAnchorIndex(msgs, request.tail);
+            const { at, how } = choosePosition(settings().position, msgs, anchorIdx);
             msgs.splice(at, 0, { role: 'user', content: text });
-            log(`! 확인: 최종 전송본에서 빠져 있어 다시 추가 (문장 ${total}→${total + 1}회, ${at + 1}/${msgs.length}번째)`);
+            log(`! 확인: 최종 전송본에서 빠져 있어 다시 추가 (문장 ${total}→${total + 1}회, ${at + 1}/${msgs.length}번째, ${how})`);
         }
     } catch (err) {
         reportError(err, '최종 프롬프트 확인');
@@ -472,19 +577,24 @@ function onChatChanged() {
     clearPending();
     clickEntry = null;
     activeEntry = null;
+    enterSend = null;
     request = null;
     groupRound.active = false;
     groupRound.valid = false;
+    groupRound.early = false;
 }
 function onGroupStarted() {
     log('그룹 라운드 시작');
     groupRound.active = true;
-    groupRound.valid = false;
+    // 첫 생성 요청이 라운드 시작 이벤트보다 먼저 들어왔으면 그 판정(early)을 유지한다.
+    if (groupRound.early) groupRound.early = false;
+    else groupRound.valid = false;
 }
 function onGroupFinished() {
     log('그룹 라운드 끝');
     groupRound.active = false;
     groupRound.valid = false;
+    groupRound.early = false;
 }
 
 function listen(name, fn) {
@@ -495,17 +605,6 @@ function listen(name, fn) {
 }
 
 /* ---------- 설정 UI ---------- */
-function updateStatus() {
-    const el = document.getElementById('nt_status');
-    if (!el) return;
-    const s = settings();
-    const hasPrompt = !!String(s.prompt || '').trim();
-    let state = 'nt-off';                              // 빨강: 꺼짐
-    if (s.enabled) state = hasPrompt ? 'nt-on' : 'nt-warn';   // 초록: 주입함 / 노랑: 켜져 있지만 프롬프트가 비어 주입 안 됨
-    el.classList.remove('nt-on', 'nt-warn', 'nt-off');
-    el.classList.add(state);
-}
-
 function renderPresets() {
     const sel = document.getElementById('nt_preset');
     if (!sel) return;
@@ -518,6 +617,7 @@ function renderPresets() {
         sel.appendChild(o);
     };
     add('', '직접 입력');
+    add(DEFAULT_PRESET_ID, '기본');
     for (const p of s.presets) add(p.id, p.name);
     sel.value = s.activePreset;
 }
@@ -529,21 +629,20 @@ function buildUI() {
     const html = `
 <div class="nt-settings inline-drawer">
     <div class="inline-drawer-toggle inline-drawer-header">
-        <b>➡️ Next Turn</b>
-        <span id="nt_status" class="nt-status"></span>
+        <b><i class="fa-solid fa-arrow-right"></i> 다음 턴</b>
         <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
     </div>
     <div class="inline-drawer-content">
         <label class="checkbox_label nt-check" for="nt_enabled">
             <input type="checkbox" id="nt_enabled">
-            <span>활성화</span>
+            <span>사용</span>
         </label>
         <div class="nt-preset-row">
             <select id="nt_preset" class="text_pole nt-select" aria-label="저장한 프롬프트 선택"></select>
             <div id="nt_save" class="menu_button nt-icon-btn" title="프롬프트 저장" aria-label="프롬프트 저장"><i class="fa-solid fa-floppy-disk"></i></div>
             <div id="nt_delete" class="menu_button nt-icon-btn" title="선택한 프롬프트 삭제" aria-label="선택한 프롬프트 삭제"><i class="fa-solid fa-trash"></i></div>
         </div>
-        <textarea id="nt_prompt" class="text_pole nt-prompt" placeholder="빈 입력을 대체할 프롬프트를 넣어주세요."></textarea>
+        <textarea id="nt_prompt" class="text_pole nt-prompt" placeholder="빈 입력 전송 시 보낼 프롬프트를 입력하세요."></textarea>
         <div class="nt-position-row">
             <label for="nt_position">주입 위치</label>
             <select id="nt_position" class="text_pole nt-select">
@@ -575,7 +674,6 @@ function buildUI() {
     $('#nt_enabled').prop('checked', !!s.enabled).on('change', function () {
         settings().enabled = $(this).prop('checked');
         saveSettingsDebounced();
-        updateStatus();
     });
     $('#nt_position').val(s.position).on('change', function () {
         const v = String($(this).val());
@@ -583,23 +681,25 @@ function buildUI() {
         saveSettingsDebounced();
     });
     $('#nt_prompt').val(s.prompt).on('input', function () {
-        settings().prompt = String($(this).val());
+        const v = String($(this).val());
+        const cur = settings();
+        // 기본/저장 프리셋을 고른 채 글자를 고치면 직접 입력으로 바꾼다. (원본 프리셋을 실수로 덮어쓰지 않게)
+        cur.activePreset = '';
+        cur.customPrompt = v;
+        cur.prompt = v;
+        $('#nt_preset').val('');
         saveSettingsDebounced();
-        updateStatus();
     });
     $('#nt_reset').on('click', () => {
-        settings().prompt = DEFAULT_PROMPT;
-        settings().activePreset = '';
-        $('#nt_prompt').val(DEFAULT_PROMPT);
+        applyPreset(DEFAULT_PRESET_ID);
+        $('#nt_prompt').val(settings().prompt);
         renderPresets();
         saveSettingsDebounced();
-        updateStatus();
     });
     $('#nt_preset').on('change', function () {
         applyPreset(String($(this).val()));
         $('#nt_prompt').val(settings().prompt);
         saveSettingsDebounced();
-        updateStatus();
     });
     $('#nt_save').on('click', () => {
         const text = String($('#nt_prompt').val()).trim();
@@ -632,6 +732,7 @@ function buildUI() {
         }
         if (!window.confirm(`'${active.name}'을(를) 삭제할까요?`)) return;
         removePreset(active.id);
+        $('#nt_prompt').val(settings().prompt);
         renderPresets();
         saveSettingsDebounced();
         toastr.success('삭제했습니다.');
@@ -649,7 +750,6 @@ function buildUI() {
         if (logOpen) renderLog();
     });
     renderPresets();
-    updateStatus();
 }
 
 jQuery(() => {
@@ -657,6 +757,7 @@ jQuery(() => {
         settings();
         buildUI();
         document.addEventListener('click', onDocumentClick, true);
+        document.addEventListener('keydown', onDocumentKeydown, true);
 
         listen(event_types.GENERATION_STARTED, onGenerationStarted);
         listen(event_types.CHAT_COMPLETION_PROMPT_READY, onPromptReady);

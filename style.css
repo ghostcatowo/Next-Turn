@@ -2,88 +2,115 @@
  * 주의: .inline-drawer-content 의 display는 건드리지 않는다. (접기/펼치기는 SillyTavern이 제어)
  */
 
-/* ---------------- 헤더 신호등 (초록=켜짐, 노랑=프롬프트 없음, 빨강=꺼짐) ---------------- */
-.nt-settings .nt-status {
-    flex: 0 0 auto;
-    width: 11px;
-    height: 11px;
-    margin-left: auto;
-    margin-right: 12px;
-    border-radius: 50%;
-    background: #e5534b;
+.nt-settings {
+    --nt-line: var(--SmartThemeBorderColor, rgba(127, 127, 127, 0.4));
+    --nt-fill: var(--SmartThemeBlurTintColor, rgba(127, 127, 127, 0.1));
+    --nt-text: var(--SmartThemeBodyColor, #e6e8ee);
+    --nt-accent: var(--SmartThemeQuoteColor, #4f86f7);
 }
 
-.nt-settings .nt-status.nt-on   { background: #3fb950; }
-.nt-settings .nt-status.nt-warn { background: #e3b341; }
-.nt-settings .nt-status.nt-off  { background: #e5534b; }
-
-/* 주입 위치 */
-.nt-settings .nt-position-row {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 8px;
-    margin: 8px 0;
+/* ---------------- 패널 외곽 테두리 ---------------- */
+.nt-settings .inline-drawer-content {
+    margin: 4px 0 8px;
+    padding: 10px 12px 12px;
+    box-sizing: border-box;
+    border: 1px solid var(--nt-line);
+    border-radius: 12px;
 }
 
-.nt-settings .nt-position-row label {
-    flex: 0 0 auto;
-    font-size: 0.9em;
-    white-space: nowrap;
+/* 행 사이 간격: .inline-drawer-content 의 display를 건드리지 않고 바로 아래 항목에만 위쪽 여백을 준다. */
+.nt-settings .inline-drawer-content > * {
+    margin-top: 0;
+    margin-bottom: 0;
 }
 
-.nt-settings .nt-position-row select.nt-select {
-    flex: 1 1 auto;
-    width: auto;
-    min-width: 0;
-    margin: 0;
-}
-
-/* 선택 목록 + 저장/삭제 아이콘 한 줄 */
-.nt-settings .nt-preset-row {
-    display: flex;
-    flex-direction: row;
-    flex-wrap: nowrap;
-    align-items: stretch;
-    gap: 6px;
-    margin: 8px 0 4px;
-}
-
-.nt-settings .nt-preset-row select.nt-select {
-    flex: 1 1 auto;
-    width: auto;
-    min-width: 0;
-    margin: 0;
+.nt-settings .inline-drawer-content > * + * {
+    margin-top: 10px;
 }
 
 /* ---------------- 체크박스 ---------------- */
 .nt-settings .nt-check {
-    display: flex;
+    display: inline-flex;
+    flex-direction: row;
     align-items: center;
-    gap: 8px;
-    margin: 8px 0;
+    gap: 4px;
+    margin: 0;
+    width: auto;
+    font-size: 14px;
+    cursor: pointer;
+    user-select: none;
     word-break: keep-all;
+}
+
+.nt-settings .nt-check input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--nt-accent);
 }
 
 .nt-settings .nt-check span {
     white-space: normal;
 }
 
+/* ---------------- 선택 목록 + 저장/삭제 아이콘 한 줄 ---------------- */
+.nt-settings .nt-preset-row,
+.nt-settings .nt-position-row {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.nt-settings .nt-position-row {
+    gap: 10px;
+}
+
+.nt-settings .nt-position-row label {
+    flex: 0 0 auto;
+    margin: 0;
+    font-size: 13.5px;
+    white-space: nowrap;
+    opacity: 0.9;
+}
+
+.nt-settings select.nt-select {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    height: 36px;
+    margin: 0;
+    padding: 0 24px 0 10px;
+    box-sizing: border-box;
+    border: 1px solid var(--nt-line);
+    border-radius: 10px;
+    background-color: var(--nt-fill);
+    color: var(--nt-text);
+    font: inherit;
+    font-size: 13.5px;
+}
+
 /* ---------------- 입력칸 (프롬프트 / 기록) ---------------- */
 .nt-settings textarea.nt-prompt,
 .nt-settings textarea.nt-log {
     display: block;
-    width: 100% !important;
-    max-width: 100% !important;
+    width: 100%;
+    max-width: 100%;
     min-width: 0;
     box-sizing: border-box;
-    margin: 6px 0;
     padding: 10px 12px;
+    border: 1px solid var(--nt-line);
+    border-radius: 10px;
+    background-color: var(--nt-fill);
+    color: var(--nt-text);
+    font: inherit;
+    font-size: 13.5px;
     resize: vertical;
 }
 
 .nt-settings textarea.nt-prompt {
-    min-height: 8em;
+    min-height: 10.5em;
     line-height: 1.5;
     word-break: keep-all;
     overflow-wrap: anywhere;
@@ -98,30 +125,51 @@
     overflow-wrap: anywhere;
 }
 
-/* ---------------- 아이콘 버튼 (가로 배치) ---------------- */
+/* ---------------- 아이콘 버튼 ---------------- */
 .nt-settings .nt-icon-row {
-    display: flex !important;
-    flex-direction: row !important;
-    flex-wrap: wrap !important;
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     width: 100%;
-    margin: 8px 0;
 }
 
 .nt-settings .nt-icon-btn {
-    flex: 0 0 auto !important;
-    display: inline-flex !important;
-    flex-direction: row !important;
+    display: inline-flex;
+    flex-direction: row;
     align-items: center;
     justify-content: center;
     gap: 6px;
-    width: auto !important;
-    min-width: 0 !important;
-    margin: 0 !important;
-    padding: 8px 14px;
+    height: 36px;
+    min-width: 0;
+    margin: 0;
+    box-sizing: border-box;
+    border: 1px solid var(--nt-line);
+    border-radius: 10px;
+    background-color: var(--nt-fill);
+    color: var(--nt-text);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1;
     white-space: nowrap;
     cursor: pointer;
+}
+
+/* 프리셋 줄: 저장·삭제는 정사각형 36×36 */
+.nt-settings .nt-preset-row .nt-icon-btn {
+    flex: 0 0 36px;
+    width: 36px;
+    padding: 0;
+    font-size: 14px;
+}
+
+/* 버튼 줄: 기본값·실행 기록(복사·지우기)은 반반 너비 */
+.nt-settings .nt-icon-row .nt-icon-btn {
+    flex: 1 1 0;
+    width: auto;
+    padding: 0 8px;
 }
 
 .nt-settings .nt-icon-btn i {
@@ -129,13 +177,16 @@
     line-height: 1;
 }
 
-.nt-settings .nt-icon-btn span {
-    font-size: 0.88em;
-}
-
 /* ---------------- 실행 기록 패널 (처음엔 숨김, JS가 열고 닫음) ---------------- */
 .nt-settings .nt-log-wrap {
     display: none;
     width: 100%;
-    margin: 6px 0;
+}
+
+.nt-settings .nt-log-wrap textarea.nt-log {
+    margin: 0;
+}
+
+.nt-settings .nt-log-wrap .nt-icon-row {
+    margin-top: 8px;
 }

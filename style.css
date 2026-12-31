@@ -28,7 +28,7 @@
     margin-top: 10px;
 }
 
-/* ---------------- 사용 토글 스위치 (새고 .rf-switch 와 같은 알약 모양, 글자 왼쪽에 바로 붙임) ---------------- */
+/* ---------------- 사용 토글 스위치 (알약 모양, 글자 왼쪽에 바로 붙임) ---------------- */
 .nt-settings .nt-enable-row {
     display: inline-flex;
     align-items: center;

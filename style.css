@@ -33,18 +33,18 @@
     display: inline-flex;
     flex-direction: row;
     align-items: center;
-    gap: 4px;
+    gap: 7px;
     margin: 0;
     width: auto;
-    font-size: 14px;
+    font-size: 15px;
     cursor: pointer;
     user-select: none;
     word-break: keep-all;
 }
 
 .nt-settings .nt-check input[type="checkbox"] {
-    width: 16px;
-    height: 16px;
+    width: 14px;
+    height: 14px;
     margin: 0;
     accent-color: var(--nt-accent);
 }
@@ -146,7 +146,7 @@
     margin: 0;
     box-sizing: border-box;
     border: 1px solid var(--nt-line);
-    border-radius: 10px;
+    border-radius: 10px !important;
     background-color: var(--nt-fill);
     color: var(--nt-text);
     font: inherit;
@@ -155,6 +155,12 @@
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
+}
+
+/* 테마(픽셀/레트로)가 .menu_button 에 border-radius: 0 을 덮어써도
+   저장·삭제·기본값·실행 기록 버튼은 select·textarea 와 같은 10px 둥글기를 유지한다. */
+.nt-settings .menu_button.nt-icon-btn {
+    border-radius: 10px !important;
 }
 
 /* 프리셋 줄: 저장·삭제는 정사각형 36×36 */

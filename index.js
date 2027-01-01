@@ -396,7 +396,10 @@ function onGenerationStarted(type, params, dryRun) {
         const now = Date.now();
 
         // 진행 중인 요청에 끼어든 생성(quiet 등)은 그 요청의 블록을 뺏지 않는다.
+        // 다시 생성·스와이프·이어 쓰기·대신 말하기가 남아 있던 요청에 끼어들면 그 요청을 버리고, 새 요청의 건너뛰기 경로로 간다.
+        if (['regenerate', 'swipe', 'continue', 'impersonate'].includes(t)) request = null;
         if (request && t !== 'normal') {
+            if (t === 'quiet') request.quietPending = true;
             logNote(`생성 요청 (${t}) 끼어듦 · 주입 안 함 (다른 요청이 진행 중)`);
             return;
         }
@@ -448,18 +451,19 @@ function onGenerationStarted(type, params, dryRun) {
         log(`요청: ${t} · ${api ?? 'API 미확인'} · 메시지 ${chat.length}개${isGroup ? ' · 그룹' : ''} · 클릭 ${valid ? '유효' : '없음'}`);
         log(`마지막: ${describeMsg(last)}`);
 
+        // 빈 입력 전송(normal)일 때만 주입한다.
+        // 다시 생성·스와이프(regenerate/swipe)와 그 밖의 생성 요청(quiet·impersonate·continue 등)에는 넣지 않는다.
         const s = settings();
         let reason = null;
         if (!s.enabled) reason = '비활성화';
         else if (!String(s.prompt || '').trim()) reason = '프롬프트 비어 있음';
         else if (api && api !== 'openai') reason = 'Chat Completion API가 아님';
-        else if (!['normal', 'regenerate', 'swipe'].includes(t)) reason = '일반 전송이 아닌 생성';
-        else if (t === 'normal') {
-            if (!valid) reason = '빈 입력 전송이 아님';
-            else if (!last) reason = '마지막 메시지가 없음';
-            else if (last.is_system) reason = '마지막 메시지가 시스템 메시지';
-            else if (last.is_user) reason = '마지막 메시지가 유저 것';
-        }
+        else if (t === 'regenerate' || t === 'swipe') reason = `빈 입력 전송이 아닌 생성 (${t === 'regenerate' ? '다시 생성' : '스와이프'})`;
+        else if (t !== 'normal') reason = '일반 전송이 아닌 생성';
+        else if (!valid) reason = '빈 입력 전송이 아님';
+        else if (!last) reason = '마지막 메시지가 없음';
+        else if (last.is_system) reason = '마지막 메시지가 시스템 메시지';
+        else if (last.is_user) reason = '마지막 메시지가 유저 것';
         if (reason) skip(reason);
     } catch (err) {
         reportError(err, '생성 요청 확인');
@@ -471,6 +475,7 @@ function onPromptReady(data) {
     try {
         if (!data || data.dryRun) return;
         if (!request || request.skip) return;
+        if (request.quietPending) { request.quietPending = false; return; }
         if (request.injected) {
             log('→ 주입 안 함: 이미 주입됨');
             return;
@@ -485,23 +490,9 @@ function onPromptReady(data) {
             return;
         }
 
-        // 캐릭터 마지막 메시지가 프롬프트의 어디 있는지 찾는다. (주입 위치 계산과 재생성/스와이프 판단에 쓴다)
-        let anchorIdx = -1;
-        if (request.type === 'normal') {
-            const c = request.tail[request.tail.length - 1];
-            anchorIdx = c ? findMessageIndex(data.chat, c.snip) : -1;
-        } else {
-            // 재생성/스와이프: 바꿔 쓸 메시지는 프롬프트에서 빠지므로, 최근 두 메시지 중 프롬프트에 실제로 있는 것을 마지막 메시지로 본다.
-            let found = null;
-            for (let k = request.tail.length - 1; k >= 0 && !found; k--) {
-                const i = findMessageIndex(data.chat, request.tail[k].snip);
-                if (i >= 0) found = { c: request.tail[k], i };
-            }
-            if (!found) { skip('마지막 메시지를 프롬프트에서 찾지 못함'); return; }
-            if (found.c.is_system) { skip('마지막 메시지가 시스템 메시지'); return; }
-            if (found.c.is_user) { skip('마지막 메시지가 유저 것'); return; }
-            anchorIdx = found.i;
-        }
+        // 캐릭터 마지막 메시지가 프롬프트의 어디 있는지 찾는다. (주입 위치 계산에 쓴다)
+        const c = request.tail[request.tail.length - 1];
+        const anchorIdx = c ? findMessageIndex(data.chat, c.snip) : -1;
         const { at, how } = choosePosition(settings().position, data.chat, anchorIdx);
 
         // 안전장치: 넣을 자리 바로 앞뒤에 이미 같은 문장의 유저 메시지가 있으면 건너뜀 (멀티모달 배열 포함)

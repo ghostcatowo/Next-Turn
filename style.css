@@ -107,7 +107,7 @@
     border-color: var(--nt-accent);
 }
 
-/* ---------------- 선택 목록 + 저장/삭제 아이콘 한 줄 ---------------- */
+/* ---------------- 선택 목록 + 추가·저장·삭제 아이콘 한 줄 ---------------- */
 .nt-settings .nt-preset-row,
 .nt-settings .nt-position-row {
     display: flex;
@@ -212,17 +212,24 @@
 }
 
 /* 테마(픽셀/레트로)가 .menu_button 에 border-radius: 0 을 덮어써도
-   저장·삭제·기본값·실행 기록 버튼은 select·textarea 와 같은 10px 둥글기를 유지한다. */
+   추가·저장·삭제·기본값·실행 기록 버튼은 select·textarea 와 같은 10px 둥글기를 유지한다. */
 .nt-settings .menu_button.nt-icon-btn {
     border-radius: 10px !important;
 }
 
-/* 프리셋 줄: 저장·삭제는 정사각형 36×36 */
+/* 항목 줄: 추가·저장·삭제는 정사각형 36×36 */
 .nt-settings .nt-preset-row .nt-icon-btn {
     flex: 0 0 36px;
     width: 36px;
     padding: 0;
     font-size: 14px;
+}
+
+/* 비활성 아이콘 버튼 (직접 입력에서 저장·삭제) */
+.nt-settings .nt-icon-btn.disabled {
+    opacity: 0.4;
+    cursor: default;
+    pointer-events: none;
 }
 
 /* 버튼 줄: 기본값·실행 기록(복사·지우기)은 반반 너비 */

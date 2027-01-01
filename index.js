@@ -9,7 +9,7 @@ const DEFAULT_POSITION = 'before_prefill';
 const CLICK_TIMEOUT_MS = 10000;
 const ENTER_SEND_WINDOW_MS = 1500;
 const SEND_DEDUPE_MS = 400;
-const DEFAULTS = { enabled: true, prompt: '', position: 'before_prefill', presets: [], activePreset: '', customPrompt: '' };
+const DEFAULTS = { enabled: true, prompt: '', position: 'before_prefill', presets: [], activePreset: '', customPrompt: '', defaultSeeded: false };
 
 /* ---------- 설정 ---------- */
 function settings() {
@@ -19,10 +19,11 @@ function settings() {
     for (const [k, v] of Object.entries(DEFAULTS)) {
         if (!Object.prototype.hasOwnProperty.call(s, k)) s[k] = Array.isArray(v) ? [] : v;
     }
+    seedDefaultPreset(s);
     return s;
 }
 
-/** 구버전 설정(프롬프트 한 칸만 있던 시절)을 새 구조(customPrompt + 기본 프리셋)로 옮긴다. */
+/** 구버전 설정(프롬프트 한 칸만 있던 시절)을 새 구조(customPrompt + 저장 항목)로 옮긴다. */
 function migrateLegacySettings(s) {
     if (typeof s.customPrompt === 'string') return;
     const legacyPrompt = typeof s.prompt === 'string' ? s.prompt : '';
@@ -36,24 +37,41 @@ function migrateLegacySettings(s) {
     }
 }
 
-/* ---------- 프롬프트 프리셋 (저장 / 선택 / 삭제) ---------- */
+/* ---------- 프롬프트 저장 항목 (추가 / 선택 / 저장 / 삭제) ---------- */
 const isValidPreset = (p) => !!p && typeof p.id === 'string' && typeof p.name === 'string' && typeof p.text === 'string';
+
+/** 처음 한 번만 '기본'을 저장 목록에 넣어 둔다. 이미 있으면 그 항목을 이어 쓰고, 지운 뒤에는 다시 넣지 않는다. */
+function seedDefaultPreset(s) {
+    if (s.defaultSeeded === true) return;
+    if (!Array.isArray(s.presets)) s.presets = [];
+    let def = s.presets.find((p) => isValidPreset(p) && p.name === '기본');
+    if (!def) {
+        // 예전 기본의 id(__default__)를 그대로 써야 저장돼 있던 activePreset(__default__)이 그대로 이어진다.
+        def = { id: DEFAULT_PRESET_ID, name: '기본', text: DEFAULT_PROMPT, position: DEFAULT_POSITION };
+        s.presets.unshift(def);
+    }
+    const wasDefaultSelected = s.activePreset === DEFAULT_PRESET_ID;
+    const noSavedPrompt = s.activePreset === '' && String(s.prompt || '') === '' && String(s.customPrompt || '') === '';
+    if (wasDefaultSelected || noSavedPrompt) {
+        s.activePreset = def.id;
+        s.prompt = def.text;
+        s.position = POSITIONS.includes(def.position) ? def.position : DEFAULT_POSITION;
+    }
+    s.defaultSeeded = true;
+    saveSettingsDebounced();
+}
 
 function cleanPresets() {
     const s = settings();
-    if (!POSITIONS.includes(s.position)) s.position = 'before_prefill';
+    if (!POSITIONS.includes(s.position)) s.position = DEFAULT_POSITION;
     s.presets = Array.isArray(s.presets) ? s.presets.filter(isValidPreset) : [];
-    if (s.activePreset === DEFAULT_PRESET_ID) {
-        s.prompt = DEFAULT_PROMPT;
+    const active = typeof s.activePreset === 'string' ? s.presets.find((p) => p.id === s.activePreset) : null;
+    if (active) {
+        s.prompt = active.text;
+        if (typeof active.position === 'string' && POSITIONS.includes(active.position)) s.position = active.position;
     } else {
-        const active = typeof s.activePreset === 'string' ? s.presets.find((p) => p.id === s.activePreset) : null;
-        if (active) {
-            s.prompt = active.text;
-            if (typeof active.position === 'string' && POSITIONS.includes(active.position)) s.position = active.position;
-        } else {
-            s.activePreset = '';
-            s.prompt = s.customPrompt;
-        }
+        s.activePreset = '';
+        s.prompt = s.customPrompt;
     }
 }
 
@@ -89,15 +107,9 @@ function removePreset(id) {
     }
 }
 
-/** 드롭다운 항목을 선택하고 그 내용을 현재 프롬프트로 쓴다. 저장한 프리셋이면 저장된 주입 위치도 함께 되살린다. 기본·직접 입력이면 주입 위치를 기본값으로 되돌리고, 직접 입력은 빈칸으로 비운다. */
+/** 드롭다운 항목을 선택하고 그 내용을 현재 프롬프트로 쓴다. 저장한 항목이면 저장된 주입 위치도 함께 되살린다. 직접 입력이면 빈칸으로 비우고 주입 위치를 기본값으로 되돌린다. */
 function applyPreset(id) {
     const s = settings();
-    if (id === DEFAULT_PRESET_ID) {
-        s.activePreset = DEFAULT_PRESET_ID;
-        s.prompt = DEFAULT_PROMPT;
-        s.position = DEFAULT_POSITION;
-        return DEFAULT_PROMPT;
-    }
     const p = s.presets.find((x) => x.id === id) || null;
     if (p) {
         s.activePreset = p.id;
@@ -632,9 +644,13 @@ function renderPresets() {
         sel.appendChild(o);
     };
     add('', '직접 입력');
-    add(DEFAULT_PRESET_ID, '기본');
     for (const p of s.presets) add(p.id, p.name);
     sel.value = s.activePreset;
+    // 직접 입력에서는 추가만 활성 / 저장한 항목(기본 포함)에서는 셋 다 활성
+    const isSaved = s.presets.some((p) => p.id === s.activePreset);
+    $('#nt_add').removeClass('disabled').attr('aria-disabled', 'false');
+    $('#nt_save').toggleClass('disabled', !isSaved).attr('aria-disabled', String(!isSaved));
+    $('#nt_delete').toggleClass('disabled', !isSaved).attr('aria-disabled', String(!isSaved));
 }
 
 function buildUI() {
@@ -657,8 +673,9 @@ function buildUI() {
         </div>
         <div class="nt-preset-row">
             <select id="nt_preset" class="text_pole nt-select" aria-label="저장한 프롬프트 선택"></select>
-            <div id="nt_save" class="menu_button nt-icon-btn" title="프롬프트 저장" aria-label="프롬프트 저장"><i class="fa-solid fa-floppy-disk"></i></div>
-            <div id="nt_delete" class="menu_button nt-icon-btn" title="선택한 프롬프트 삭제" aria-label="선택한 프롬프트 삭제"><i class="fa-solid fa-trash"></i></div>
+            <div id="nt_add" class="menu_button nt-icon-btn" title="새로 추가" aria-label="새로 추가"><i class="fa-solid fa-plus"></i></div>
+            <div id="nt_save" class="menu_button nt-icon-btn" title="저장" aria-label="저장"><i class="fa-solid fa-floppy-disk"></i></div>
+            <div id="nt_delete" class="menu_button nt-icon-btn" title="삭제" aria-label="삭제"><i class="fa-solid fa-trash"></i></div>
         </div>
         <textarea id="nt_prompt" class="text_pole nt-prompt" placeholder="빈 입력 전송 시 보낼 프롬프트를 입력하세요."></textarea>
         <div class="nt-position-row">
@@ -701,62 +718,110 @@ function buildUI() {
     $('#nt_prompt').val(s.prompt).on('input', function () {
         const v = String($(this).val());
         const cur = settings();
-        // 기본/저장 프리셋을 고른 채 글자를 고치면 직접 입력으로 바꾼다. (원본 프리셋을 실수로 덮어쓰지 않게)
-        cur.activePreset = '';
-        cur.customPrompt = v;
+        if (cur.activePreset === '') {
+            cur.customPrompt = v;
+        }
+        // 저장한 항목을 고른 채 고친 글은 '저장'을 누르기 전까지 저장된 내용을 건드리지 않는다. (선택은 그대로 둔다)
         cur.prompt = v;
-        $('#nt_preset').val('');
         saveSettingsDebounced();
     });
     $('#nt_reset').on('click', () => {
-        applyPreset(DEFAULT_PRESET_ID);
-        $('#nt_prompt').val(settings().prompt);
-        $('#nt_position').val(settings().position);
+        const cur = settings();
+        let def = cur.presets.find((p) => p.name === '기본');
+        if (def && def.text === DEFAULT_PROMPT && def.position === DEFAULT_POSITION) {
+            // 이미 원본 그대로: '기본'을 보고 있으면 입력칸에 남은 수정 글자만 되돌린다.
+            if (cur.activePreset === def.id && (String($('#nt_prompt').val()) !== DEFAULT_PROMPT || String($('#nt_position').val()) !== DEFAULT_POSITION)) {
+                cur.prompt = DEFAULT_PROMPT;
+                cur.position = DEFAULT_POSITION;
+                $('#nt_prompt').val(DEFAULT_PROMPT);
+                $('#nt_position').val(DEFAULT_POSITION);
+                saveSettingsDebounced();
+                toastr.success("'기본'을 복구했습니다.");
+                return;
+            }
+            toastr.info("'기본'이 이미 기본값 상태입니다.");
+            return;
+        }
+        if (def) {
+            def.text = DEFAULT_PROMPT;
+            def.position = DEFAULT_POSITION;
+            if (cur.activePreset === def.id) {
+                cur.prompt = DEFAULT_PROMPT;
+                cur.position = DEFAULT_POSITION;
+                $('#nt_prompt').val(DEFAULT_PROMPT);
+                $('#nt_position').val(DEFAULT_POSITION);
+            }
+            renderPresets();
+            saveSettingsDebounced();
+            toastr.success("'기본'을 복구했습니다.");
+            return;
+        }
+        // '기본'이 삭제된 상태: 목록에만 다시 넣고 보고 있던 칸·선택은 그대로 둔다.
+        def = { id: newId(), name: '기본', text: DEFAULT_PROMPT, position: DEFAULT_POSITION };
+        cur.presets.unshift(def);
         renderPresets();
         saveSettingsDebounced();
+        toastr.success("'기본'을 복구했습니다.");
     });
     $('#nt_preset').on('change', function () {
         applyPreset(String($(this).val()));
         $('#nt_prompt').val(settings().prompt);
         $('#nt_position').val(settings().position);
+        renderPresets();
         saveSettingsDebounced();
     });
-    $('#nt_save').on('click', () => {
+    $('#nt_add').on('click', () => {
         const text = String($('#nt_prompt').val()).trim();
         if (!text) {
             toastr.warning('프롬프트가 비어 있어서 저장할 수 없습니다.');
             return;
         }
-        const s = settings();
-        const active = s.presets.find((p) => p.id === s.activePreset);
-        const input = window.prompt('저장할 이름을 입력하세요. (같은 이름이면 덮어씁니다)', active ? active.name : '');
+        const input = window.prompt('저장할 이름을 입력하세요. (같은 이름이면 덮어씁니다)', '');
         if (input === null) return;
         const name = input.trim().slice(0, 40);
         if (!name) {
             toastr.warning('이름을 입력해 주세요.');
             return;
         }
-        const other = s.presets.find((p) => p.name === name);
-        if (other && other.id !== s.activePreset && !window.confirm(`'${name}'을(를) 덮어쓸까요?`)) return;
+        if (name === '직접 입력') {
+            toastr.warning("'직접 입력'은 사용할 수 없는 이름입니다.");
+            return;
+        }
+        const cur = settings();
+        const other = cur.presets.find((p) => p.name === name);
+        if (other && !window.confirm(`'${name}'을(를) 덮어쓸까요?`)) return;
         upsertPreset(name, text, String($('#nt_position').val()));
         renderPresets();
         saveSettingsDebounced();
-        toastr.success(`'${name}' 저장했습니다.`);
+        toastr.success(`'${name}' 추가했습니다.`);
     });
-    $('#nt_delete').on('click', () => {
-        const s = settings();
-        const active = s.presets.find((p) => p.id === s.activePreset);
-        if (!active) {
-            toastr.info('삭제할 프롬프트를 먼저 선택하세요.');
+    $('#nt_save').on('click', () => {
+        const cur = settings();
+        const active = cur.presets.find((p) => p.id === cur.activePreset);
+        if (!active) return;
+        const text = String($('#nt_prompt').val()).trim();
+        if (!text) {
+            toastr.warning('프롬프트가 비어 있어서 저장할 수 없습니다.');
             return;
         }
+        const pos = String($('#nt_position').val());
+        active.text = text;
+        active.position = POSITIONS.includes(pos) ? pos : DEFAULT_POSITION;
+        cur.prompt = text;
+        cur.position = active.position;
+        saveSettingsDebounced();
+        toastr.success(`'${active.name}' 저장했습니다.`);
+    });
+    $('#nt_delete').on('click', () => {
+        const cur = settings();
+        const active = cur.presets.find((p) => p.id === cur.activePreset);
+        if (!active) return;
         if (!window.confirm(`'${active.name}'을(를) 삭제할까요?`)) return;
         removePreset(active.id);
         $('#nt_prompt').val(settings().prompt);
         $('#nt_position').val(settings().position);
         renderPresets();
         saveSettingsDebounced();
-        toastr.success('삭제했습니다.');
     });
     $('#nt_log_btn').on('click', () => {
         logOpen = !logOpen;

@@ -78,11 +78,12 @@ function removePreset(id) {
     s.presets = s.presets.filter((p) => p.id !== id);
     if (s.activePreset === id) {
         s.activePreset = '';
-        s.prompt = s.customPrompt;
+        s.customPrompt = '';
+        s.prompt = '';
     }
 }
 
-/** 드롭다운 항목을 선택하고 그 내용을 현재 프롬프트로 쓴다. 직접 입력이면 직접 써 둔 내용(customPrompt)을 되살린다. */
+/** 드롭다운 항목을 선택하고 그 내용을 현재 프롬프트로 쓴다. 직접 입력이면 빈칸으로 비운다. */
 function applyPreset(id) {
     const s = settings();
     if (id === DEFAULT_PRESET_ID) {
@@ -97,8 +98,9 @@ function applyPreset(id) {
         return p.text;
     }
     s.activePreset = '';
-    s.prompt = s.customPrompt;
-    return s.customPrompt;
+    s.customPrompt = '';
+    s.prompt = '';
+    return '';
 }
 
 /* ---------- 실행 기록 (메모리 전용) ----------

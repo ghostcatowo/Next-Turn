@@ -46,8 +46,10 @@ function cleanPresets() {
         s.prompt = DEFAULT_PROMPT;
     } else {
         const active = typeof s.activePreset === 'string' ? s.presets.find((p) => p.id === s.activePreset) : null;
-        if (active) s.prompt = active.text;
-        else {
+        if (active) {
+            s.prompt = active.text;
+            if (typeof active.position === 'string' && POSITIONS.includes(active.position)) s.position = active.position;
+        } else {
             s.activePreset = '';
             s.prompt = s.customPrompt;
         }
@@ -58,14 +60,16 @@ function newId() {
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 }
 
-/** 같은 이름이 있으면 덮어쓰고, 없으면 새로 만든다. 저장한 프리셋을 선택 상태로 둔다. */
-function upsertPreset(name, text) {
+/** 같은 이름이 있으면 덮어쓰고, 없으면 새로 만든다. 저장한 프리셋을 선택 상태로 둔다. 주입 위치도 프리셋에 함께 저장한다. */
+function upsertPreset(name, text, position) {
     const s = settings();
+    const pos = POSITIONS.includes(position) ? position : 'before_prefill';
     let p = s.presets.find((x) => x.name === name);
     if (p) {
         p.text = text;
+        p.position = pos;
     } else {
-        p = { id: newId(), name, text };
+        p = { id: newId(), name, text, position: pos };
         s.presets.push(p);
     }
     s.activePreset = p.id;
@@ -83,7 +87,7 @@ function removePreset(id) {
     }
 }
 
-/** 드롭다운 항목을 선택하고 그 내용을 현재 프롬프트로 쓴다. 직접 입력이면 빈칸으로 비운다. */
+/** 드롭다운 항목을 선택하고 그 내용을 현재 프롬프트로 쓴다. 저장한 프리셋이면 저장된 주입 위치도 함께 되살린다. 직접 입력이면 빈칸으로 비운다. */
 function applyPreset(id) {
     const s = settings();
     if (id === DEFAULT_PRESET_ID) {
@@ -95,6 +99,7 @@ function applyPreset(id) {
     if (p) {
         s.activePreset = p.id;
         s.prompt = p.text;
+        if (typeof p.position === 'string' && POSITIONS.includes(p.position)) s.position = p.position;
         return p.text;
     }
     s.activePreset = '';
@@ -695,6 +700,7 @@ function buildUI() {
     $('#nt_preset').on('change', function () {
         applyPreset(String($(this).val()));
         $('#nt_prompt').val(settings().prompt);
+        $('#nt_position').val(settings().position);
         saveSettingsDebounced();
     });
     $('#nt_save').on('click', () => {
@@ -714,7 +720,7 @@ function buildUI() {
         }
         const other = s.presets.find((p) => p.name === name);
         if (other && other.id !== s.activePreset && !window.confirm(`'${name}'을(를) 덮어쓸까요?`)) return;
-        upsertPreset(name, text);
+        upsertPreset(name, text, String($('#nt_position').val()));
         renderPresets();
         saveSettingsDebounced();
         toastr.success(`'${name}' 저장했습니다.`);

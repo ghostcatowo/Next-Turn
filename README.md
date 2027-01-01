@@ -26,7 +26,7 @@
       - If no IC is provided for the current turn, leave the IC blank. Do not treat previous {{user}} inputs as the current turn's input or use them as IC. Continue the narrative from {{char}}'s last response.
       ```
   - **저장한 프리셋** — 자주 쓰는 지시에 이름을 붙여 저장·불러오기·삭제할 수 있어요. 같은 이름으로 저장하면 덮어쓰며, 기본/프리셋을 고른 상태에서 내용을 고치면 자동으로 **직접 입력**으로 바뀌어 원본을 실수로 덮어쓰지 않아요.
-- **↺ 기본값** — 프롬프트를 **기본**으로 되돌려요. (주입 위치는 바뀌지 않아요.)
+- **↺ 기본값** — 프롬프트와 주입 위치를 **기본**값(**프리필 앞**)으로 되돌려요.
 - **주입 위치 선택** (`프리필 앞` 기본값 / `맨 끝` / `캐릭터 메세지 뒤`)
   - **프리필 앞** — 프리필이 있다면 그 바로 앞에 들어가요. 프리필이 없으면 맨 끝에 들어가요.
   - **맨 끝** — 프롬프트 가장 마지막에 들어가요.

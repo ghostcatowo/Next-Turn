@@ -314,6 +314,17 @@ function findMessageIndex(messages, snip) {
     return -1;
 }
 
+/** 메시지 목록에서 캐릭터 마지막 메시지(주입 기준점)를 찾는다. 없으면 -1. onPromptReady·onSettingsReady 공용. */
+function findAnchorIndex(messages, tail) {
+    for (let k = tail.length - 1; k >= 0; k--) {
+        const c = tail[k];
+        if (!c || !c.snip || c.is_user || c.is_system) continue;
+        const i = findMessageIndex(messages, c.snip);
+        if (i >= 0) return i;
+    }
+    return -1;
+}
+
 /**
  * 주입 위치를 정한다.
  *  - end            : 프롬프트 맨 끝
@@ -402,7 +413,15 @@ function onGenerationStarted(type, params, dryRun) {
         const t = type || 'normal';
         const ctx = getContext();
         const chat = ctx.chat || [];
-        const last = chat[chat.length - 1];
+        // 끝에 붙은 숨김(is_system) 메시지는 건너뛰고 보이는 마지막 메시지를 찾는다.
+        let lastVisibleIdx = -1;
+        for (let i = chat.length - 1; i >= 0; i--) {
+            if (chat[i] && chat[i].is_system) continue;
+            lastVisibleIdx = i;
+            break;
+        }
+        const lastVisible = lastVisibleIdx >= 0 ? chat[lastVisibleIdx] : null;
+        const hiddenCount = lastVisibleIdx >= 0 ? chat.length - 1 - lastVisibleIdx : chat.length;
         const api = ctx.mainApi;
         const now = Date.now();
 
@@ -452,7 +471,13 @@ function onGenerationStarted(type, params, dryRun) {
             log('클릭 기록은 그대로 둠 (다른 유형 요청)');
         }
 
-        const tail = chat.slice(-2).map((m) => ({
+        // 기준점 탐색에 쓸 꼬리: 숨김 메시지를 뺀 마지막 보이는 메시지 2개
+        const visibleTail = [];
+        for (let i = chat.length - 1; i >= 0 && visibleTail.length < 2; i--) {
+            if (chat[i] && chat[i].is_system) continue;
+            visibleTail.unshift(chat[i]);
+        }
+        const tail = visibleTail.map((m) => ({
             is_user: !!(m && m.is_user),
             is_system: !!(m && m.is_system),
             snip: snippetOf(m && m.mes),
@@ -460,7 +485,7 @@ function onGenerationStarted(type, params, dryRun) {
         request = { no: entry.no, entry, type: t, tail, skip: false, injected: false, verified: false, text: null, before: 0 };
 
         log(`요청: ${t} · ${api ?? 'API 미확인'} · 메시지 ${chat.length}개${isGroup ? ' · 그룹' : ''} · 클릭 ${valid ? '유효' : '없음'}`);
-        log(`마지막: ${describeMsg(last)}`);
+        log(`마지막: ${describeMsg(lastVisible)}${hiddenCount > 0 ? ` (숨김 ${hiddenCount}개 건너뜀)` : ''}`);
 
         // 빈 입력 전송(normal)일 때만 주입한다.
         // 다시 생성·스와이프(regenerate/swipe)와 그 밖의 생성 요청(quiet·impersonate·continue 등)에는 넣지 않는다.
@@ -472,9 +497,9 @@ function onGenerationStarted(type, params, dryRun) {
         else if (t === 'regenerate' || t === 'swipe') reason = `빈 입력 전송이 아닌 생성 (${t === 'regenerate' ? '다시 생성' : '스와이프'})`;
         else if (t !== 'normal') reason = '일반 전송이 아닌 생성';
         else if (!valid) reason = '빈 입력 전송이 아님';
-        else if (!last) reason = '마지막 메시지가 없음';
-        else if (last.is_system) reason = '마지막 메시지가 시스템 메시지';
-        else if (last.is_user) reason = '마지막 메시지가 유저 것';
+        else if (!chat.length) reason = '마지막 메시지가 없음';
+        else if (!lastVisible) reason = '보이는 마지막 메시지가 없음';
+        else if (lastVisible.is_user) reason = '마지막 메시지가 유저 것';
         if (reason) skip(reason);
     } catch (err) {
         reportError(err, '생성 요청 확인');
@@ -501,9 +526,8 @@ function onPromptReady(data) {
             return;
         }
 
-        // 캐릭터 마지막 메시지가 프롬프트의 어디 있는지 찾는다. (주입 위치 계산에 쓴다)
-        const c = request.tail[request.tail.length - 1];
-        const anchorIdx = c ? findMessageIndex(data.chat, c.snip) : -1;
+        // 캐릭터 마지막 메시지가 프롬프트의 어디 있는지 찾는다. (주입 위치 계산에 쓴다. onSettingsReady와 같은 탐색을 쓴다)
+        const anchorIdx = findAnchorIndex(data.chat, request.tail);
         const { at, how } = choosePosition(settings().position, data.chat, anchorIdx);
 
         // 안전장치: 넣을 자리 바로 앞뒤에 이미 같은 문장의 유저 메시지가 있으면 건너뜀 (멀티모달 배열 포함)
@@ -527,17 +551,6 @@ function onPromptReady(data) {
 }
 
 /* ---------- 실제 전송 직전: 최종 확인 ---------- */
-/** 최종 메시지 목록에서 캐릭터 마지막 메시지(주입 기준점)를 찾는다. 없으면 -1. */
-function findAnchorIndex(messages, tail) {
-    for (let k = tail.length - 1; k >= 0; k--) {
-        const c = tail[k];
-        if (!c || !c.snip || c.is_user || c.is_system) continue;
-        const i = findMessageIndex(messages, c.snip);
-        if (i >= 0) return i;
-    }
-    return -1;
-}
-
 function onSettingsReady(generateData) {
     try {
         if (!request || !request.injected || request.verified) return;

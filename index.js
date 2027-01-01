@@ -5,6 +5,7 @@ const MODULE = 'next_turn';
 const DEFAULT_PRESET_ID = '__default__';
 const DEFAULT_PROMPT = `(OOC: There is no new IC input from the user this turn. Continue the narrative naturally from the character's last response. Do not repeat or summarize the previous user input or character response.)`;
 const POSITIONS = ['end', 'before_prefill', 'after_char'];
+const DEFAULT_POSITION = 'before_prefill';
 const CLICK_TIMEOUT_MS = 10000;
 const ENTER_SEND_WINDOW_MS = 1500;
 const SEND_DEDUPE_MS = 400;
@@ -84,15 +85,17 @@ function removePreset(id) {
         s.activePreset = '';
         s.customPrompt = '';
         s.prompt = '';
+        s.position = DEFAULT_POSITION;
     }
 }
 
-/** 드롭다운 항목을 선택하고 그 내용을 현재 프롬프트로 쓴다. 저장한 프리셋이면 저장된 주입 위치도 함께 되살린다. 직접 입력이면 빈칸으로 비운다. */
+/** 드롭다운 항목을 선택하고 그 내용을 현재 프롬프트로 쓴다. 저장한 프리셋이면 저장된 주입 위치도 함께 되살린다. 기본·직접 입력이면 주입 위치를 기본값으로 되돌리고, 직접 입력은 빈칸으로 비운다. */
 function applyPreset(id) {
     const s = settings();
     if (id === DEFAULT_PRESET_ID) {
         s.activePreset = DEFAULT_PRESET_ID;
         s.prompt = DEFAULT_PROMPT;
+        s.position = DEFAULT_POSITION;
         return DEFAULT_PROMPT;
     }
     const p = s.presets.find((x) => x.id === id) || null;
@@ -105,6 +108,7 @@ function applyPreset(id) {
     s.activePreset = '';
     s.customPrompt = '';
     s.prompt = '';
+    s.position = DEFAULT_POSITION;
     return '';
 }
 
@@ -694,6 +698,7 @@ function buildUI() {
     $('#nt_reset').on('click', () => {
         applyPreset(DEFAULT_PRESET_ID);
         $('#nt_prompt').val(settings().prompt);
+        $('#nt_position').val(settings().position);
         renderPresets();
         saveSettingsDebounced();
     });
@@ -735,6 +740,7 @@ function buildUI() {
         if (!window.confirm(`'${active.name}'을(를) 삭제할까요?`)) return;
         removePreset(active.id);
         $('#nt_prompt').val(settings().prompt);
+        $('#nt_position').val(settings().position);
         renderPresets();
         saveSettingsDebounced();
         toastr.success('삭제했습니다.');
